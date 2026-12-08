@@ -92,7 +92,8 @@ module csi2_rx_pix_stream #(
     input  [HDLY_WIDTH-1:0]        CFG_VC1_H_DLY                   ,
     input  [HDLY_WIDTH-1:0]        CFG_VC2_H_DLY                   ,
     input  [HDLY_WIDTH-1:0]        CFG_VC3_H_DLY                   ,
-    input  [$clog2(VC_N)-1:0]      CFG_SYNC_BYS                    , // (1): SYNC 정렬x (0): SYNC 정렬 모드 (CSR, quasi-static)
+    input  [VC_N-1:0]              CFG_SYNC_BYS                    , // (1): SYNC 정렬x (0): SYNC 정렬 모드 (CSR, quasi-static)
+    input  [VC_N-1:0]              CFG_SYNC_UP                     , // SYNC_UP from Firmware (CSR, quasi-static)
     input  [ALGN_VW-1:0]           CFG_VC0_VWTO                    , // Vertical Count of VC0 (CSR, quasi-static)
     input  [ALGN_VW-1:0]           CFG_VC1_VWTO                    , // Vertical Count of VC1 (CSR, quasi-static)
     input  [ALGN_VW-1:0]           CFG_VC2_VWTO                    , // Vertical Count of VC2 (CSR, quasi-static)
@@ -105,7 +106,6 @@ module csi2_rx_pix_stream #(
     input  [ALGN_HW-1:0]           CFG_VC1_RPOS                    , // Read Position of VC1 (CSR, quasi-static)
     input  [ALGN_HW-1:0]           CFG_VC2_RPOS                    , // Read Position of VC2 (CSR, quasi-static)
     input  [ALGN_HW-1:0]           CFG_VC3_RPOS                    , // Read Position of VC3 (CSR, quasi-static)
-    input  [VC_N-1:0]              CFG_SYNC_UP                     , // SYNC_UP from Firmware (CSR, quasi-static)
     input  [VC_N-1:0]              EV_FS                           ,
     input  [VC_N-1:0]              EV_FE                           ,
     input                          PIX_SOP                         , // write 시작 -> 라인의 첫번째 픽셀과 같이 pulse가 안되는 경우도 존재.
@@ -174,7 +174,6 @@ module csi2_rx_pix_stream #(
     reg  [MAX_PIXEL_WIDTH-1:0] w_pixel_bit_width    [0:VC_N-1]; // 라인 메모리 워드에 담긴 픽셀 한개의 비트폭
     reg  [PIX_PTR_WIDTH-1:0]   w_pixel_num_per_word [0:VC_N-1]; // 라인 메모리 워드에 담긴 픽셀 개수
     reg  [WC_WIDTH-1:0]        w_pixel_num          [0:VC_N-1]; // 라인당, 픽셀 개수
-    reg  [VC_N-1:0]            r_odd, w_odd; // 0: bank0 write, bank1 read / 1: bank0 read, bank1 write
     reg  [MAX_DT_WIDTH-1:0]    r_ph_dt [0:VC_N-1]; // 직전 버스트 data type 저장
     reg  [WC_WIDTH-1:0]        r_pxn   [0:VC_N-1]; // 직전 버스트 라인 픽셀 수 저장
     wire [WC_WIDTH*VC_N-1:0]   w_cfg_img_width = {CFG_VC3_IMG_WIDTH, CFG_VC2_IMG_WIDTH, CFG_VC1_IMG_WIDTH, CFG_VC0_IMG_WIDTH};
@@ -193,8 +192,7 @@ module csi2_rx_pix_stream #(
     assign w_eop_vc_m[2] = {w_eop_vc[3],   {3{w_eop_vc[2]}} & {3{r_rd_valid[0] & r_rd_valid[1]}}};   // 3line: VC0/1/2 ← VC2 EOP  r_rd_valid 조건 추가 -> valid하지 않으면 read X
     assign w_eop_vc_m[3] =  w_eop_vc;                                                                // 일반
     reg  [VC_N-1:0]            r_fs, w_fs; // EV_FS save -> when eop, return low
-    reg  [VC_N-1:0]            r_first, w_first; // about first line for vsync update about CFG_VC_SYNC_MODE 1,2
-    reg  [$clog2(VC_N)-1:0]    w_buf_vc [0:VC_N-1]; // 라인 메모리에 어떤 VC를 할당할지 결정
+    reg  [VC_N-1:0]            r_first_eop, w_first_eop; // about first line for vsync update about CFG_VC_SYNC_MODE 1,2
 
     integer li, lj, lk, ll, lm, ln; // for loop idx
 
@@ -202,20 +200,18 @@ module csi2_rx_pix_stream #(
         if (!RSTN) begin
             r_err_trunc <= 1'd0;
             for (li = 0; li < VC_N; li = li + 1) begin
-                r_odd[li]      <= 1'd0;
-                r_rd_valid[li] <= 1'd0;
-                r_fs[li]       <= 1'd0;
-                r_first[li]    <= 1'd0;
-                r_pxn[li]      <= {WC_WIDTH{1'd0}};
-                r_ph_dt[li]    <= {MAX_DT_WIDTH{1'd0}};
+                r_rd_valid[li]  <= 1'd0;
+                r_fs[li]        <= 1'd0;
+                r_first_eop[li] <= 1'd0;
+                r_pxn[li]       <= {WC_WIDTH{1'd0}};
+                r_ph_dt[li]     <= {MAX_DT_WIDTH{1'd0}};
             end
         end else begin
             r_err_trunc <= ERR_TRUNC;
             for (li = 0; li < VC_N; li = li + 1) begin
-                r_odd[li]      <= w_odd[li];
-                r_rd_valid[li] <= w_rd_valid[li];
-                r_fs[li]       <= w_fs[li];
-                r_first[li]    <= w_first[li];
+                r_rd_valid[li]  <= w_rd_valid[li];
+                r_fs[li]        <= w_fs[li];
+                r_first_eop[li] <= w_first_eop[li];
                 if (w_eop_vc[li]) begin // write 끝난 라인 DT 저장 -> read 참조용 // 해당 VC의 라인 픽셀 수 저장
                     r_pxn[li]   <= w_cfg_img_width[WC_WIDTH*VIRTUAL_CHANNEL+:WC_WIDTH];
                     r_ph_dt[li] <= PH_DT;
@@ -226,13 +222,11 @@ module csi2_rx_pix_stream #(
 
     always @(*) begin
         for (lj = 0; lj < VC_N; lj = lj + 1) begin
-            w_buf_vc[lj]    = CFG_PIX_BUF_MODE[2] ? {lj[1], 1'd0} : ((lj[$clog2(VC_N)-1:0] <= CFG_PIX_BUF_MODE[1:0]) ? 0 : lj[$clog2(VC_N)-1:0]);
             // VC0으로 묶는 모드 -> CFG_PIX_BUF_MODE[1:0] 기준으로 조건에 부합하면 VC0으로 할당
             // VC0,VC2로 묶는 모드 -> lj[1]을 기준으로 1이면 VC2로, 0이면 VC0으로 묶기
-            w_odd[lj]       = w_eop_vc_m[CFG_VC_SYNC_MODE][w_buf_vc[lj]] ? ~r_odd[lj] : r_odd[lj];
             w_pixel_num[lj] = r_pxn[lj];
             w_fs[lj]        = EV_FS[lj] ? 1'd1 : w_eop_vc[lj] ? 1'd0 : r_fs[lj];
-            w_first[lj]     = w_eop_vc_m[CFG_VC_SYNC_MODE][lj] ? 1'd0 : (r_fs[lj] & ~w_fs[lj]) | r_first[lj];
+            w_first_eop[lj] = w_eop_vc_m[CFG_VC_SYNC_MODE][lj] ? 1'd0 : (r_fs[lj] & ~w_fs[lj]) | r_first_eop[lj];
             case (r_ph_dt[lj])
                 DT_RAW10              : begin w_pixel_bit_width[lj] = 10; w_pixel_num_per_word[lj] = 16; end
                 DT_RAW12              : begin w_pixel_bit_width[lj] = 12; w_pixel_num_per_word[lj] = 16; end
@@ -351,21 +345,26 @@ module csi2_rx_pix_stream #(
     reg  [HDLY_WIDTH-1:0]       r_hdly_cnt [0:VC_N-1], w_hdly_cnt [0:VC_N-1]; // HSYNC -> DE 대기 clock
     wire [HDLY_WIDTH*VC_N-1:0]  w_hdly = {CFG_VC3_H_DLY, CFG_VC2_H_DLY, CFG_VC1_H_DLY, CFG_VC0_H_DLY};
     reg  [VC_N-1:0]             w_hdly_done; // 대기 끝 -> 다음 clock 부터 DE
-    reg  [ALGN_VW*VC_N-1:0]     r_vcnt; // sync align, not based sensor (sync)
-    reg  [ALGN_HW*VC_N-1:0]     r_hcnt;
-    wire [ALGN_VW*VC_N-1:0]     w_vcnt;
-    assign w_vcnt[0*ALGN_VW+:ALGN_VW] = r_vcnt[0*ALGN_VW+:ALGN_VW];
-    assign w_vcnt[1*ALGN_VW+:ALGN_VW] = r_vcnt[1*ALGN_VW+:ALGN_VW];
-    assign w_vcnt[2*ALGN_VW+:ALGN_VW] = r_vcnt[2*ALGN_VW+:ALGN_VW];
-    assign w_vcnt[3*ALGN_VW+:ALGN_VW] = r_vcnt[3*ALGN_VW+:ALGN_VW];
-    wire [ALGN_HW*VC_N-1:0]     w_hcnt;
-    assign w_hcnt[0*ALGN_HW+:ALGN_HW] = r_hcnt[0*ALGN_HW+:ALGN_HW];
-    assign w_hcnt[1*ALGN_HW+:ALGN_HW] = r_hcnt[1*ALGN_HW+:ALGN_HW];
-    assign w_hcnt[2*ALGN_HW+:ALGN_HW] = r_hcnt[2*ALGN_HW+:ALGN_HW];
-    assign w_hcnt[3*ALGN_HW+:ALGN_HW] = r_hcnt[3*ALGN_HW+:ALGN_HW];
+    reg  [ALGN_VW*VC_N-1:0]     r_vcnt, w_vcnt; // sync align, not based sensor (sync)
+    reg  [ALGN_HW*VC_N-1:0]     r_hcnt, w_hcnt;
     wire [ALGN_VW*VC_N-1:0]     w_cfg_vwto = {CFG_VC3_VWTO, CFG_VC2_VWTO, CFG_VC1_VWTO, CFG_VC0_VWTO};
     wire [ALGN_HW*VC_N-1:0]     w_cfg_hwto = {CFG_VC3_HWTO, CFG_VC2_HWTO, CFG_VC1_HWTO, CFG_VC0_HWTO};
-    wire [ALGN_HW*VC_N-1:0]   w_cfg_posw = {CFG_VC3_RPOS, CFG_VC2_RPOS, CFG_VC1_RPOS, CFG_VC0_RPOS};
+    wire [ALGN_HW*VC_N-1:0]     w_cfg_posw = {CFG_VC3_RPOS, CFG_VC2_RPOS, CFG_VC1_RPOS, CFG_VC0_RPOS};
+    wire [VC_N-1:0]             w_first_eop = (w_eop_vc_m[CFG_VC_SYNC_MODE] & ((r_fs & ~w_fs) | r_first_eop));
+    reg  [VC_N-1:0]             r_sync_up; // CFG_SYNC sticky
+    wire [VC_N-1:0]             w_algn_vsync_m;
+    wire [VC_N-1:0]             w_algn_vsync [0:PX_MODE_CASES-1];
+    assign w_algn_vsync[0] = w_algn_vsync_m;
+    assign w_algn_vsync[1] = {w_algn_vsync_m[3:2], {2{w_algn_vsync_m[1]}}};
+    assign w_algn_vsync[2] = {w_algn_vsync_m[3],   {3{w_algn_vsync_m[2]}}};
+    assign w_algn_vsync[3] = w_algn_vsync_m;
+    wire [VC_N-1:0]             w_algn_hsync_m;
+    wire [VC_N-1:0]             w_algn_hsync [0:PX_MODE_CASES-1];
+    assign w_algn_hsync[0] = w_algn_hsync_m;
+    assign w_algn_hsync[1] = {w_algn_hsync_m[3:2], {2{w_algn_hsync_m[1]}}};
+    assign w_algn_hsync[2] = {w_algn_hsync_m[3],   {3{w_algn_hsync_m[2]}}};
+    assign w_algn_hsync[3] = w_algn_hsync_m;
+    wire [VC_N-1:0]             w_read_set;
 
     always @(posedge CLK or negedge RSTN) begin
         if (!RSTN) begin
@@ -375,9 +374,10 @@ module csi2_rx_pix_stream #(
                 r_rd_en[ll]     <= 1'd0;
                 r_rd_en_d[ll]   <= 1'd0;
                 r_hdly_cnt[ll]  <= {HDLY_WIDTH{1'd0}};
-                r_vcnt[ll*ALGN_VW+:ALGN_VW] <= {ALGN_VW{1'd0}};
-                r_hcnt[ll*ALGN_HW+:ALGN_HW] <= {ALGN_HW{1'd0}};
             end
+            r_vcnt    <= {ALGN_VW*VC_N{1'd0}};
+            r_hcnt    <= {ALGN_HW*VC_N{1'd0}};
+            r_sync_up <= {VC_N{1'd1}};
         end else begin
             for (ll = 0; ll < VC_N; ll = ll + 1) begin
                 if (w_rd_on[ll]) begin
@@ -387,44 +387,50 @@ module csi2_rx_pix_stream #(
                     r_rd_en_d[ll]   <= r_rd_en[ll] & (r_rd_en_d[ll] | w_hdly_done[ll]); // for hsync, H_DLY 대기 뒤 DE
                     r_hdly_cnt[ll]  <= w_hdly_cnt[ll];
                 end
-                r_vcnt[ll*ALGN_VW+:ALGN_VW] <= w_vcnt[ll*ALGN_VW+:ALGN_VW];
-                r_hcnt[ll*ALGN_HW+:ALGN_HW] <= w_hcnt[ll*ALGN_HW+:ALGN_HW];
+                if (~CFG_SYNC_BYS[ll])  begin
+                    r_vcnt[ll*ALGN_VW+:ALGN_VW] <= w_vcnt[ll*ALGN_VW+:ALGN_VW];
+                    r_hcnt[ll*ALGN_HW+:ALGN_HW] <= w_hcnt[ll*ALGN_HW+:ALGN_HW];
+                    if (CFG_SYNC_UP[ll] | w_algn_vsync_m[ll])  r_sync_up[ll] <= CFG_SYNC_UP[ll]; // sticky
+                end
             end
         end
     end
 
     always @(*) begin
         for (lm = 0; lm < VC_N; lm = lm + 1) begin
-            w_rd_ptr[lm]     = r_rd_ptr[lm];
-            w_rd_addr[lm]    = r_rd_addr[lm];
-            w_rd_en[lm]      = r_rd_en[lm];
-            w_hdly_cnt[lm]   = r_hdly_cnt[lm];
-            w_hdly_done[lm]  = (r_hdly_cnt[lm] == w_hdly[HDLY_WIDTH*lm+:HDLY_WIDTH]);
-            w_last_pixel[lm] = w_pixel_num[lm] % {{(WC_WIDTH-PIX_PTR_WIDTH){1'd0}}, w_pixel_num_per_word[lm]};
+            w_rd_ptr[lm]       = r_rd_ptr[lm];
+            w_rd_addr[lm]      = r_rd_addr[lm];
+            w_rd_en[lm]        = r_rd_en[lm];
+            w_hdly_cnt[lm]     = r_hdly_cnt[lm];
+            w_hdly_done[lm]    = (r_hdly_cnt[lm] == w_hdly[HDLY_WIDTH*lm+:HDLY_WIDTH]);
+            w_last_pixel[lm]   = w_pixel_num[lm] % {{(WC_WIDTH-PIX_PTR_WIDTH){1'd0}}, w_pixel_num_per_word[lm]};
+            w_algn_hsync_m[lm] = (r_hcnt[ALGN_HW*lm+:ALGN_HW] == w_cfg_hwto[ALGN_HW*lm+:ALGN_HW] - {(ALGN_HW-1){1'd0}, 1'd1}) & ~(w_first_eop[lm] & r_sync_up[lm]);
+            w_algn_vsync_m[lm] = w_algn_hsync_m[lm] & (r_vcnt[ALGN_VW*lm+:ALGN_VW] == w_cfg_vwto[ALGN_VW*lm+:ALGN_VW] - {(ALGN_VW-1){1'd0}, 1'd1});
+            w_read_set[lm]     = CFG_SYNC_BYS[lm] ? w_eop_vc_m[CFG_VC_SYNC_MODE][lm] : w_algn_hsync[CFG_VC_SYNC_MODE][lm];
+
             if (r_rd_en[lm] & r_rd_en_d[lm]) begin // read
                 w_rd_ptr[lm] = (r_rd_ptr[lm] != w_pixel_num_per_word[lm] - {{(PIX_PTR_WIDTH-1){1'd0}}, 1'd1}) ? (r_rd_ptr[lm] + {{(PIX_PTR_WIDTH-1){1'd0}}, 1'd1}) : {PIX_PTR_WIDTH{1'd0}}; // rd_ptr 증가 or 초기화
                 w_rd_addr[lm] = r_rd_addr[lm] + {{(ADDR_WIDTH-1){1'd0}}, (w_rd_ptr[lm] == {PIX_PTR_WIDTH{1'd0}})}; // 해당 주소를 다 읽었으면 read address 증가
                 if ((r_rd_addr[lm] == r_max_addr[lm]) && (w_rd_ptr[lm] == w_last_pixel[lm][PIX_PTR_WIDTH-1:0]))  {w_rd_en[lm], w_rd_addr[lm]} = {(1+ADDR_WIDTH){1'd0}}; // write 마지막 주소와 read 주소가 같으면서 rd_ptr와 wc로 계산한 버스트 끝단이 동일한 경우 초기화
-            end else if (w_eop_vc_m[CFG_VC_SYNC_MODE][lm]) begin
+            end else if (w_read_set[lm]) begin
                 w_rd_en[lm]     = 1'd1; // read ready
                 w_rd_ptr[lm]    = {PIX_PTR_WIDTH{1'd0}}; // eop rd ptr initialize (read set)
                 w_hdly_cnt[lm]  = {HDLY_WIDTH{1'd0}};
             end else if (r_rd_en[lm] & ~w_hdly_done[lm]) begin // HSYNC -> DE 대기 (첫 워드 read 는 대기 중 반복, 마지막 clock 값 사용)
                 w_hdly_cnt[lm]  = r_hdly_cnt[lm] + {{(HDLY_WIDTH-1){1'd0}}, 1'd1};
             end
-        end
-    end
 
-    always @(*) begin
-        w_vcnt[ll*ALGN_VW+:ALGN_VW] = r_vcnt[ll*ALGN_VW+:ALGN_VW];
-        w_hcnt[ll*ALGN_HW+:ALGN_HW] = r_hcnt[ll*ALGN_HW+:ALGN_HW] + {{ALGN_HW-1{1'd0}}, 1'd1};
-        if (~CFG_SYNC_BYS[ll] & (w_eop_vc_m[CFG_VC_SYNC_MODE][ll] & ((r_fs[ll] & ~w_fs[ll]) | r_first[ll])) & CFG_SYNC_UP[ll]) begin // 정렬
-            w_vcnt[ll*ALGN_VW+:ALGN_VW] = w_cfg_vwto[ll*ALGN_VW+:ALGN_VW] - {{(ALGN_HW-1){1'd0}}, 1'd1}; // vcnt <= VWTO - 1
-            w_hcnt[ll*ALGN_HW+:ALGN_HW] = w_cfg_hwto[ll*ALGN_HW+:ALGN_HW] - {{(ALGN_HW-1){1'd0}}, 1'd1} - {{(ALGN_HW-ALGN_HW){1'd0}}, w_cfg_posw[ll*ALGN_HW+:ALGN_HW]}; // hcnt <= HWTO - 1 - RPOS
-        end else if () begin
-            
-        end else if (r_hcnt[ll*ALGN_HW+:ALGN_HW] == w_cfg_hwto[ll*ALGN_HW+:ALGN_HW] - {{(ALGN_HW-1){1'd0}}, 1'd1}) begin
-            w_vcnt[ll*ALGN_VW+:ALGN_VW] = r_vcnt[ll*ALGN_VW+:ALGN_VW] + {{ALGN_VW-1{1'd0}}, 1'd1};
+            if (r_hcnt[lm*ALGN_HW+:ALGN_HW] < w_cfg_hwto[lm*ALGN_HW+:ALGN_HW] - {{(ALGN_HW-1){1'd0}}, 1'd1}) begin
+                w_vcnt[lm*ALGN_VW+:ALGN_VW] = r_vcnt[lm*ALGN_VW+:ALGN_VW];
+                w_hcnt[lm*ALGN_HW+:ALGN_HW] = r_hcnt[lm*ALGN_HW+:ALGN_HW] + {(ALGN_HW-1){1'd0}, 1'd1};
+            end else begin
+                w_vcnt[lm*ALGN_VW+:ALGN_VW] = r_vcnt[lm*ALGN_VW+:ALGN_VW] + {(ALGN_VW-1){1'd0}, 1'd1};
+                w_hcnt[lm*ALGN_HW+:ALGN_HW] = {ALGN_HW{1'd0}};
+            end
+            if (~CFG_SYNC_BYS[lm] & r_sync_up[lm] & w_first_eop[lm]) begin // 정렬모드 & SYNC_UP 발생 & 프레임내 첫번째 eop 
+                w_vcnt[lm*ALGN_VW+:ALGN_VW] = w_cfg_vwto[lm*ALGN_VW+:ALGN_VW] - {{(ALGN_VW-1){1'd0}}, 1'd1}; // vcnt <= VWTO - 1
+                w_hcnt[lm*ALGN_HW+:ALGN_HW] = w_cfg_hwto[lm*ALGN_HW+:ALGN_HW] - {{(ALGN_HW-1){1'd0}}, 1'd1} - w_cfg_posw[lm*ALGN_HW+:ALGN_HW]; // hcnt <= HWTO - 1 - RPOS
+            end 
         end
     end
 
@@ -435,10 +441,23 @@ module csi2_rx_pix_stream #(
     wire [VC_N-1:0]         w_cen0, w_cen1, w_wr_req, w_rd_req;
     wire [VC_N-1:0]         w_wr_sel, w_rd_sel; // 같은 VC에 할당된 라인 메모리 중 현재 주소이 상위 비트가 이 메모리를 가리키는지 나타내는 신호
     wire [ADDR_WIDTH-1:0]   w_addr_0 [0:VC_N-1], w_addr_1 [0:VC_N-1];
+    wire [$clog2(VC_N)-1:0] w_buf_vc [0:VC_N-1]; // 라인 메모리에 어떤 VC를 할당할지 결정
+    reg  [VC_N-1:0]         r_odd; // 0: bank0 write, bank1 read / 1: bank0 read, bank1 write
+    wire [VC_N-1:0]         w_odd;
+
+    always @(posedge CLK or negedge RSTN) begin
+        if (!RSTN) begin
+            r_odd <= {VC_N{1'd0}};
+        end else begin
+            r_odd <= w_odd;
+        end
+    end
 
     genvar gl;
     generate
         for (gl = 0; gl < VC_N; gl = gl + 1) begin : gen_line_memory
+            assign w_buf_vc[gl] = CFG_PIX_BUF_MODE[2] ? {gl[1], 1'd0} : ((gl[$clog2(VC_N)-1:0] <= CFG_PIX_BUF_MODE[1:0]) ? 0 : gl[$clog2(VC_N)-1:0]);
+            assign w_odd[gl]    = w_read_set[w_buf_vc[gl]] ? ~r_odd[gl] : r_odd[gl];
             assign w_wr_sel[gl] = CFG_PIX_BUF_MODE[2] ? (r_wr_addr[ADDR_WIDTH-$clog2(VC_N)] == gl[0]) : (w_buf_vc[gl] == 0) ? (r_wr_addr[ADDR_WIDTH-1-:$clog2(VC_N)] == gl[$clog2(VC_N)-1:0]) : 1'd1;
             // if CFG_PIX_BUF_MODE(4), r_wr_addr의 상위 2번째 비트와 gl[0] 비교
             // else, 라인메모리가 vc0에 할당되었다면 r_wr_addr의 상위 2b와 gl비교, vc0에 할당되지 않았다면 1'd1(문제없음)
@@ -505,8 +524,8 @@ module csi2_rx_pix_stream #(
             // CFG_PIX_BUF_MODE(0~3): ln==0 -> read 주소의 상위 2b를 보고 어떤 메모리에서 read할지 선택
             w_shift[ln]      = w_rd_data_s[ln] >> w_bit_pos[ln];
             w_pix_data_m[ln] = w_shift[ln][PIXEL_DW_O-1:0] & ~({PIXEL_DW_O{1'b1}} << w_pixel_bit_width[ln]); // only one pixel (DT bit width)
-            w_pix_vsync[ln]  = CFG_SYNC_BYS[ln] ? w_eop_vc_m[CFG_VC_SYNC_MODE][ln] & ((r_fs[ln] & ~w_fs[ln]) | r_first[ln]) : (r_vcnt[ln*ALGN_VW+:ALGN_VW] != w_cfg_vwto[ln*ALGN_VW+:ALGN_VW]); // 기준 VC eop & r_fs negedge -> vsync pulse
-            w_pix_hsync[ln]  = CFG_SYNC_BYS[ln] ? r_rd_en[ln] & ~r_rd_en_d[ln] & (r_hdly_cnt[ln] == {HDLY_WIDTH{1'd0}}) : (r_hcnt[ln*ALGN_HW+:ALGN_HW] != w_cfg_hwto[ln*ALGN_HW+:ALGN_HW]); // PIX_EOP 다음 클럭 r_rd_en high, H_DLY 대기 뒤 r_rd_en_d high
+            w_pix_vsync[ln]  = CFG_SYNC_BYS[ln] ? w_first_eop[ln] : w_algn_vsync[ln]; // 기준 VC eop & r_fs negedge -> vsync pulse
+            w_pix_hsync[ln]  = r_rd_en[ln] & ~r_rd_en_d[ln] & (r_hdly_cnt[ln] == {HDLY_WIDTH{1'd0}}); // PIX_EOP 다음 클럭 r_rd_en high, H_DLY 대기 뒤 r_rd_en_d high
             w_pix_de[ln]     = r_rd_en[ln] & r_rd_en_d[ln];  // PIX_EOP 2 + H_DLY clk뒤 data enable
             w_pix_data_o[ln*PIXEL_DW_O+:PIXEL_DW_O] = w_pix_de[ln] ? w_pix_data_m[ln] : {PIXEL_DW_O{1'd0}}; // to remove trash value
         end
