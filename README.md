@@ -9,7 +9,6 @@
   <img src="https://img.shields.io/badge/SystemVerilog-003366?style=for-the-badge&logoColor=white" alt="SystemVerilog" />
   <img src="https://img.shields.io/badge/RTL_Design-4169E1?style=for-the-badge&logoColor=white" alt="RTL Design" />
   <img src="https://img.shields.io/badge/Verification-003366?style=for-the-badge&logo=synopsys&logoColor=white" alt="Verification" />
-  <img src="https://img.shields.io/badge/FPGA-6A1B9A?style=for-the-badge&logoColor=white" alt="FPGA" />
 </p>
 
 <p align="center">
@@ -50,7 +49,6 @@
 - **MIPI CSI-2**
   - D-PHY CSI-2 RX Design
   - RX Functional Verification
-  - FPGA Prototyping and Validation
   - Parameter Sweep Testing
 
 - **ISP / AI**
