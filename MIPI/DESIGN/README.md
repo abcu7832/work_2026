@@ -449,3 +449,9 @@ The Pixel Stream block converted byte-oriented payload data into pixel-oriented 
 The verification process included Python Golden Model comparison, image-based functional verification, RX TOP integration testing, and error injection to evaluate recovery behavior.
 
 **Key Focus: Specification Study → Golden Model → RTL Design → Functional Verification → FPGA System Validation**
+
+## Detailed Design Documentation
+
+Detailed design specifications, architecture descriptions, implementation details, and verification results are documented in the following Notion page.
+
+**[MIPI D-PHY CSI-2 RX – Detailed Design Documentation](https://app.notion.com/p/DPHY-CSI-Rx-42da8b2400b08057bd42fdabc2bf7279?source=copy_link)**
