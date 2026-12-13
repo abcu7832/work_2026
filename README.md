@@ -26,7 +26,7 @@
 | [![OJT](https://img.shields.io/badge/GitHub-OJT-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/abcu7832/work_2026/tree/main/OJT) | SSW, ASIC, ISP, and AI Part Training | Training |
 | [![AI ISP](https://img.shields.io/badge/Notion-AI_ISP-000000?style=for-the-badge&logo=notion&logoColor=white)](https://app.notion.com/p/AI-ISP-36aa8b2400b0807286f7cc3acceeb9df?source=copy_link) | AI ISP – 3DNR | ISP / AI |
 | [![MIPI RX TEST](https://img.shields.io/badge/Notion-MIPI_RX_TEST-000000?style=for-the-badge&logo=notion&logoColor=white)](https://app.notion.com/p/SWEEP-TEST-42da8b2400b080a4962ed0edec792469?source=copy_link) | MIPI D-PHY CSI-2 RX Test & Parameter Sweep | Verification |
-| [![Work Around Firmware](https://img.shields.io/badge/Notion-MIPI_RX_TEST-000000?style=for-the-badge&logo=notion&logoColor=white)](https://app.notion.com/p/WORK-AROUND-FIRMWARE-42da8b2400b080a5b8b9d3ace4454aa3?source=copy_link) | MIPI D-PHY CSI-2 RX Work Around Firmware | BSP Videocore |
+| [![Work Around Firmware](https://img.shields.io/badge/Notion-WORK-AROUND-FIRMWARE-000000?style=for-the-badge&logo=notion&logoColor=white)](https://app.notion.com/p/WORK-AROUND-FIRMWARE-42da8b2400b080a5b8b9d3ace4454aa3?source=copy_link) | MIPI D-PHY CSI-2 RX Work Around Firmware | BSP Videocore |
 | [![MIPI RX DESIGN](https://img.shields.io/badge/Notion-MIPI_RX_DESIGN-000000?style=for-the-badge&logo=notion&logoColor=white)](https://app.notion.com/p/DPHY-CSI-Rx-42da8b2400b08057bd42fdabc2bf7279?source=copy_link) | MIPI D-PHY CSI-2 RX RTL Design | ASIC / RTL |
 
 ## 🏢 Eyenix Works
