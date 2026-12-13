@@ -20,7 +20,7 @@ Organization: Eyenix
 | [![MIPI Rx Design](https://img.shields.io/badge/Notion-000000?style=for-the-badge&logo=notion&logoColor=white)](https://www.notion.so/Embedded-SW-GAME-PROJECT-259a8b2400b080f7aa48e1d167635b0c?source=copy_link) | MIPI DPHY CSI-2 RX Design |
 | [![MIPI Rx TEST](https://img.shields.io/badge/Notion-000000?style=for-the-badge&logo=notion&logoColor=white)](https://www.notion.so/Verilog-Project-259a8b2400b080e4b04fd411f230a8a7?source=copy_link) | MIPI DPHY CSI-2 RX TEST |
 | [![AI ISP](https://img.shields.io/badge/Notion-000000?style=for-the-badge&logo=notion&logoColor=white)](https://www.notion.so/Verilog-Project-259a8b2400b080e4b04fd411f230a8a7?source=copy_link) | 3DNR |
-| [![OJT](https://img.shields.io/badge/Notion-000000?style=for-the-badge&logo=notion&logoColor=white)](https://www.notion.so/AI-EXAM-SUPERVISOR-25ba8b2400b080dda526c2b285b25f49?source=copy_link) | SSW, ASIC, ISP, AI Part OJT |
+| [![OJT]([https://img.shields.io/badge/Notion-000000?style=for-the-badge&logo=notion&logoColor=white)](https://www.notion.so/AI-EXAM-SUPERVISOR-25ba8b2400b080dda526c2b285b25f49?source=copy_link](https://github.com/abcu7832/work_2026/tree/main/OJT)) | SSW, ASIC, ISP, AI Part OJT |
 
 ## 🏢 Eyenix Works
 
