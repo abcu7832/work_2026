@@ -10,7 +10,7 @@ The project consisted of four major stages:
 
 1. **SWEEP TEST Environment Development** – Building an automated test environment for systematic parameter testing and result visualization.
 2. **Root Cause Analysis** – Identifying the cause of magenta image output through investigation of CSI-2 RX line management and Bayer pattern alignment.
-![Magenta Image Failure](IMG/MAGENTA2.png)
+![Magenta Image Failure](work_2026/MIPI/IMG/MAGENTA2.png)
 3. **PHY Failure Analysis** – Investigating defective samples under different temperature, aging, and PHY configuration conditions.
 4. **WORKAROUND FIRMWARE Development** – Implementing GPIO-controlled LDO power management and DDR-based diagnostic logging.
 
