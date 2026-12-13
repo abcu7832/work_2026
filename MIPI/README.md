@@ -2,15 +2,16 @@
 
 ## Overview
 
-This project focuses on investigating and mitigating intermittent image streaming failures in the MIPI D-PHY CSI-2 RX subsystem.
+This project focuses on investigating and mitigating image streaming issues in the MIPI D-PHY CSI-2 RX subsystem.
 
-An unexpected issue caused the streaming image to turn magenta under certain operating conditions. The objective was to identify the conditions associated with the failure, analyze the behavior of affected devices, and implement a firmware-level workaround based on the test results.
+An unexpected issue caused streaming images to turn magenta under certain operating conditions. The investigation covered both the image processing pipeline and PHY operating characteristics to identify the underlying causes and develop appropriate countermeasures.
 
-The work was organized into three stages:
+The project consisted of four major stages:
 
 1. **SWEEP TEST Environment Development** – Building an automated test environment for systematic parameter testing and result visualization.
-2. **Failure Analysis** – Investigating failure patterns across different temperature, aging, and PHY configuration conditions.
-3. **WORKAROUND FIRMWARE Development** – Implementing firmware-controlled power management and diagnostic logging based on the analysis results.
+2. **Root Cause Analysis** – Identifying the cause of magenta image output through investigation of CSI-2 RX line management and Bayer pattern alignment.
+3. **PHY Failure Analysis** – Investigating defective samples under different temperature, aging, and PHY configuration conditions.
+4. **WORKAROUND FIRMWARE Development** – Implementing GPIO-controlled LDO power management and DDR-based diagnostic logging.
 
 ---
 
@@ -18,37 +19,33 @@ The work was organized into three stages:
 
 ```text
        MIPI CSI-2 RX Image Failure
-             (Magenta Image)
+                    |
+          +---------+---------+
+          |                   |
+          v                   v
+    Image Analysis       PHY Failure Analysis
+          |                   |
+          v                   v
+    Line Dropping       SWEEP TEST
+          |                   |
+          v             Temperature / Aging
+    Bayer Pattern       / PHY CSR Conditions
+    Corruption                |
+          |                   v
+          v             PHY Voltage
+    Magenta Image       Dependency
+          |                   |
+          +---------+---------+
                     |
                     v
-       SWEEP TEST Environment
-                    |
-          Automated Parameter
-             Configuration
-                    |
-                    v
-          Test Result Collection
-                    |
-          CSV / Shmoo / HTML
-                    |
-                    v
-             Failure Analysis
-                    |
-        Temperature / Aging Time
-             / PHY CSR
-                    |
-                    v
-          PHY Voltage Dependency
-                    |
-                    v
-       WORKAROUND FIRMWARE
+          WORKAROUND FIRMWARE
                     |
           GPIO-Controlled LDO
                     |
           Automatic Power Control
                     |
                     v
-         DDR Ring Buffer Logging
+          DDR Ring Buffer Logging
 ```
 
 ---
@@ -59,7 +56,7 @@ The work was organized into three stages:
 
 The initial task was to investigate an unexplained image streaming failure in which the output image turned magenta.
 
-Since the failure conditions were not clearly identified, a systematic test environment was required to evaluate the MIPI D-PHY CSI-2 RX behavior under various configurations.
+Since the failure conditions were not clearly identified, a systematic test environment was required to evaluate MIPI D-PHY CSI-2 RX behavior under various configurations.
 
 The goal was to make the test process accessible even to users unfamiliar with the internal test procedure, while enabling consistent result collection and analysis.
 
@@ -67,9 +64,9 @@ The goal was to make the test process accessible even to users unfamiliar with t
 
 An automated test environment was developed using Python and UART communication.
 
-The Python application was designed with AI-assisted development using Claude, providing a user-friendly interface for controlling test execution and collecting results.
+The Python application was developed with AI-assisted coding using Claude, providing a user-friendly interface for controlling test execution and collecting results.
 
-**Test Control Flow**
+**Test Environment Architecture**
 
 ```text
 +--------------------------+
@@ -80,6 +77,7 @@ The Python application was designed with AI-assisted development using Claude, p
 |  - Result Collection     |
 |  - CSV Export            |
 |  - Shmoo Visualization   |
+|  - HTML Report           |
 +------------+-------------+
              |
              | UART
@@ -88,7 +86,7 @@ The Python application was designed with AI-assisted development using Claude, p
 |     BSP / Videocore      |
 |                          |
 |  - Test Start Flag       |
-|  - Parameter Control     |
+|  - Test Control          |
 |  - printf Debug Output   |
 +------------+-------------+
              |
@@ -111,7 +109,7 @@ The test execution process was integrated into the BSP Videocore firmware.
 - Monitored MIPI RX status on a frame-by-frame basis.
 - Used `printf` debug messages to report error conditions and occurrence counts.
 
-The firmware reported the error information during test execution, allowing the Python application to collect and organize the results.
+During test execution, the firmware reported the error type and the number of occurrences under each test condition.
 
 ### 1.4 Result Collection and Visualization
 
@@ -124,21 +122,70 @@ The collected data was used to generate Shmoo plots, making it easier to identif
 - CSV-based test result management
 - Shmoo plot generation based on configurable test axes
 - Visualization of error occurrence patterns across parameter combinations
-- HTML report generation for consolidated test results and analysis
+- Automated HTML report generation
+- Consolidated test result review and comparison
 
-The generated HTML reports provided a convenient way to review and compare a large number of test results.
+The generated HTML reports provided a convenient way to review and analyze a large volume of test results.
 
 ---
 
-## 2. Failure Analysis
+## 2. Root Cause Analysis – Magenta Image Failure
 
-### 2.1 Analysis Objective
+### 2.1 Image Processing Pipeline
 
-The next task was to analyze defective samples identified among devices delivered to the customer.
+The image streaming issue was initially observed as a magenta-colored output image.
+
+To identify the root cause, the data flow from the MIPI CSI-2 RX subsystem to the ISP pipeline was investigated.
+
+The image processing pipeline consisted of:
+
+```text
+MIPI CSI-2 RX
+      |
+      v
+   RAW Bayer
+      |
+      v
+   Demosaic
+      |
+      v
+Auto White Balance
+      |
+      v
+  RGB Output
+```
+
+### 2.2 Root Cause: Bayer Pattern Corruption
+
+The root cause was traced to the line-dropping policy implemented in the CSI-2 RX processing path.
+
+The ISP received RAW Bayer image data and processed it through Demosaic and Auto White Balance stages.
+
+However, the CSI-2 RX line-dropping behavior disrupted the original Bayer pattern arrangement.
+
+Since Bayer reconstruction relies on the spatial arrangement of color-filter samples, dropping lines without preserving the original Bayer pattern caused the input pixel arrangement to become inconsistent with the expected pattern.
+
+As a result, the ISP performed Demosaic and subsequent image processing on corrupted Bayer-pattern data, producing an abnormal magenta-colored image.
+
+### 2.3 Key Finding
+
+The magenta image issue was not simply an ISP processing malfunction.
+
+It originated from the interaction between CSI-2 RX line management and the Bayer-pattern-dependent ISP processing pipeline.
+
+**Key Insight:** Maintaining Bayer pattern alignment is essential when applying line-dropping policies to RAW Bayer image streams.
+
+---
+
+## 3. PHY Failure Analysis
+
+### 3.1 Analysis Objective
+
+In addition to investigating the magenta image issue, another task was to analyze defective samples identified among devices delivered to the customer.
 
 The objective was to determine how the failure behavior changed under different environmental and PHY configuration conditions.
 
-### 2.2 Test Variables
+### 3.2 Test Variables
 
 The affected samples were evaluated by varying the following conditions:
 
@@ -150,7 +197,7 @@ The affected samples were evaluated by varying the following conditions:
 
 The SWEEP TEST environment was used to systematically collect and compare the resulting behavior.
 
-### 2.3 Key Observation
+### 3.3 Key Observation
 
 The analysis revealed a dependency between the voltage level supplied to the PHY and the image streaming behavior.
 
@@ -160,22 +207,23 @@ This observation provided an important direction for the workaround: improving t
 
 ---
 
-## 3. WORKAROUND FIRMWARE Development
+## 4. WORKAROUND FIRMWARE Development
 
-### 3.1 Approach
+### 4.1 Approach
 
-Based on the SWEEP TEST results and failure analysis, a power control mechanism was introduced to improve the robustness of the PHY operating condition.
+Based on the SWEEP TEST results and PHY failure analysis, a power control mechanism was introduced to improve the robustness of the PHY operating condition.
 
-An internal LDO was controlled through GPIO, allowing firmware to manage the PHY-related power supply.
+An internal LDO was controlled through GPIO, allowing firmware-level management of the PHY-related power supply.
 
 The workaround was designed to automatically control the power condition when predefined error-related conditions were detected.
 
-### 3.2 GPIO-Controlled LDO
+### 4.2 GPIO-Controlled LDO
 
 **Main Functions**
 
-- Used an internal LDO for PHY-related power management.
-- Utilized GPIO control to enable firmware-level LDO control.
+- Utilized an internal LDO for PHY-related power management.
+- Implemented GPIO-based LDO control.
+- Enabled firmware-level power management.
 - Implemented automatic power control based on predefined error conditions.
 - Applied the power control mechanism to improve robustness under failure-prone operating conditions.
 
@@ -188,28 +236,28 @@ The workaround was designed to automatically control the power condition when pr
              |
              v
 +--------------------------+
-|    Error Condition      |
-|       Detection         |
+|    Error Condition       |
+|       Detection          |
 +------------+-------------+
              |
              v
 +--------------------------+
-|   GPIO Control Logic     |
+|    GPIO Control Logic    |
 +------------+-------------+
              |
              v
 +--------------------------+
 |      Internal LDO        |
 |    Power Management      |
-+--------------------------+
++------------+-------------+
              |
              v
 +--------------------------+
-|    MIPI RX Operation     |
+|     MIPI RX Operation    |
 +--------------------------+
 ```
 
-### 3.3 DDR Ring Buffer Logging
+### 4.3 DDR Ring Buffer Logging
 
 To improve debugging capabilities, a logging mechanism based on DDR memory was implemented using a Ring Buffer structure.
 
@@ -226,7 +274,7 @@ This mechanism provided a way to inspect the sequence of events surrounding an i
 
 ---
 
-## 4. Technical Contributions
+## 5. Technical Contributions
 
 | Area | Contributions |
 |---|---|
@@ -235,6 +283,8 @@ This mechanism provided a way to inspect the sequence of events surrounding an i
 | BSP / Firmware | Test-start flag and MIPI RX status monitoring |
 | Data Analysis | CSV result collection and Shmoo visualization |
 | Reporting | Automated HTML report generation |
+| Root Cause Analysis | CSI-2 RX line-dropping and Bayer pattern corruption analysis |
+| ISP Pipeline | Demosaic and Auto White Balance data-flow analysis |
 | Failure Analysis | Temperature, aging, and PHY CSR condition analysis |
 | Power Management | GPIO-controlled internal LDO |
 | Error Handling | Automatic power control under predefined error conditions |
@@ -242,7 +292,7 @@ This mechanism provided a way to inspect the sequence of events surrounding an i
 
 ---
 
-## 5. Skills & Technologies
+## 6. Skills & Technologies
 
 **Software & Firmware**
 - C Programming
@@ -251,9 +301,14 @@ This mechanism provided a way to inspect the sequence of events surrounding an i
 - UART Communication
 - Firmware Debugging
 
-**MIPI / Hardware**
+**MIPI / Image Processing**
 - MIPI D-PHY CSI-2 RX
 - PHY Configuration and CSR Control
+- RAW Bayer Data Processing
+- Bayer Pattern Alignment
+- Demosaic / Auto White Balance Pipeline
+
+**Hardware Control**
 - GPIO-based Power Control
 - LDO Power Management
 
@@ -269,10 +324,13 @@ This mechanism provided a way to inspect the sequence of events surrounding an i
 
 ## Summary
 
-This project covered the full problem-solving process, from automated test environment development to failure analysis and firmware-level mitigation.
+This project covered the complete problem-solving process, from automated test environment development to root cause investigation, PHY failure analysis, and firmware-level mitigation.
 
-By correlating image streaming failures with PHY supply voltage conditions, the investigation provided the basis for a GPIO-controlled LDO power management mechanism.
+The investigation identified two important findings:
 
-The resulting workaround firmware incorporated automatic power control and DDR Ring Buffer logging to improve operational robustness and debugging capabilities.
+1. **Magenta Image Failure:** The CSI-2 RX line-dropping policy disrupted the original Bayer pattern, resulting in incorrect ISP Demosaic and Auto White Balance processing.
+2. **PHY Operating Instability:** The image streaming behavior of defective samples was dependent on the PHY supply voltage level.
 
-**Key Focus: Test Automation → Failure Analysis → Firmware-level Workaround**
+Based on these findings, a firmware-level workaround was developed using GPIO-controlled internal LDO power management and DDR Ring Buffer logging.
+
+**Key Focus: Test Automation → Root Cause Analysis → PHY Failure Analysis → Firmware-level Workaround**
