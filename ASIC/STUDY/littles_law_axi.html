@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little's Law와 AXI outstanding</title>
+<style>
+:root{--page:#f9f9f9;--sf:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--s1:#257de0;--wait:#cce3fd;--off:#c2c2c2;--link:#1b64be}
+@media (prefers-color-scheme:dark){:root{--page:#0b0b0b;--sf:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--s1:#338ced;--wait:#0e3d7e;--off:#5a5a5a;--link:#84b9f3}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.7 "Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:break-word}
+main{max-width:900px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;line-height:1.3;margin:0 0 12px}
+h2{font-size:21px;margin:52px 0 10px;line-height:1.4}
+h3{font-size:16px;margin:24px 0 4px}
+p{margin:10px 0}
+a{color:var(--link)}
+code{font:0.92em ui-monospace,Consolas,"DejaVu Sans Mono",monospace}
+.sub{color:var(--ink2)}
+.eq{background:var(--sf);border:1px solid var(--grid);border-radius:8px;padding:18px 20px;margin:18px 0;text-align:center;font-size:19px;font-weight:600}
+.eq small{display:block;font-size:14px;font-weight:400;color:var(--ink2);margin-top:6px}
+figure{background:var(--sf);border:1px solid var(--grid);border-radius:8px;margin:18px 0;padding:16px;overflow-x:auto}
+figure svg{display:block;width:100%;min-width:620px;height:auto;color:var(--ink)}
+figcaption{font-size:14px;color:var(--ink2);margin-top:8px}
+svg text{font-family:"Noto Sans KR","Noto Sans CJK KR",Arial,sans-serif;fill:var(--ink)}
+.lab{font-size:14px;font-weight:600}.tick{font-size:12px;fill:var(--ink2)!important}.cap{font-size:15px;font-weight:600}.in{font-size:12.5px}.ond{font-size:13px;fill:#fff!important}
+.grid{stroke:var(--grid)}.ink{stroke:currentColor;stroke-width:1.5}.wait{fill:var(--wait)}.data{fill:var(--s1)}
+.key{display:inline-block;width:14px;height:11px;border-radius:3px;margin:0 5px 0 12px;vertical-align:-1px}.key:first-child{margin-left:0}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:15px;background:var(--sf)}
+th,td{border:1px solid var(--grid);padding:7px 10px;text-align:left;vertical-align:top}
+th{font-weight:600}
+.num td{text-align:right;font-variant-numeric:tabular-nums}.num td:first-child{text-align:left}.num th{text-align:right}.num th:first-child{text-align:left}
+li{margin:6px 0}
+.in4{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.in4 label{font-size:14px;color:var(--ink2)}
+.in4 input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--axis);border-radius:6px;padding:6px 10px;margin-top:2px}
+.out{display:flex;flex-wrap:wrap;gap:12px 36px;margin:18px 0 6px}
+.out div{font-size:14px;color:var(--ink2)}.out b{display:block;font-size:24px;color:var(--ink);line-height:1.3}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--page);font-size:13px;line-height:1.5;border-radius:6px;padding:6px 10px;display:none;z-index:9}
+.val{paint-order:stroke;stroke:var(--sf);stroke-width:4px;pointer-events:none}
+.bar:hover,.bar:focus{opacity:.8;outline:none}
+.ref li{margin:12px 0}
+@media print{body{background:#fff}figure,table{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+
+<h1>Little's Law와 AXI outstanding</h1>
+<p>목표 대역폭을 유지하려면 <b>목표 대역폭 * 지연</b>만큼의 데이터를 항상 요청해 놓은 상태로 두어야 한다.
+이 양이 부족하면 DDR이나 버스에 여유가 있어도 master가 응답을 기다리느라 속도가 떨어진다.</p>
+<p class="sub">다루는 것: AXI read/write의 outstanding 개수와 버퍼 크기를 정하는 계산과 그 근거.<br>
+다루지 않는 것: DDR controller의 스케줄링, 각 IP의 레지스터 설정값(각 IP의 RTL과 레지스터 정의가 원본이다).</p>
+<p>이 문서의 지연 값(500 ns, 1 us, 3 us)은 계산을 설명하기 위한 예시값이다.
+SoC 내부 지연으로는 크게 잡은 값이며, 설계에는 대상 SoC의 부하 상태에서 잰 값을 쓴다.
+대역폭 단위는 십진이다. 1 GB/s는 10^9 byte/s, 1 MB/s는 10^6 byte/s이다.</p>
+
+<h2>1. 수식</h2>
+<div class="eq">outstanding &ge; 대역폭 * 지연
+<small>byte = (byte/s) * s</small></div>
+<div class="tw"><table>
+<tr><th>항목</th><th>뜻</th><th>AXI에서</th></tr>
+<tr><td>대역폭 (X)</td><td>시간당 처리하는 양. 달성하려는 목표 속도</td><td>master가 필요한 평균 byte/s</td></tr>
+<tr><td>지연 (L)</td><td>요청 하나를 내고 끝날 때까지 걸리는 시간</td><td>read: AR -&gt; RLAST<br>write: AW -&gt; B</td></tr>
+<tr><td>outstanding (N)</td><td>요청했지만 아직 끝나지 않은 양</td><td>미완료 burst가 차지한 자리를 byte로 환산한 값<br>(미완료 burst 개수 * burst byte)</td></tr>
+</table></div>
+<p>수식의 N은 대역폭 * 지연과 단위를 맞추려고 byte로 환산한 값이다. 본문과 그림의 "outstanding 개수"는 N을 burst byte로 나눈 미완료 burst 개수이다.</p>
+<p>outstanding은 아직 전송하지 않은 데이터의 양과 다르다. write는 W를 모두 보냈어도 B를 받을 때까지 자리를 차지한다.</p>
+<p>대역폭과 지연을 곱한 값을 <b>bandwidth-delay product(BDP)</b>라고 한다.
+요청 하나가 끝나기를 기다리는 동안 목표 속도로 처리했어야 할 양이다.
+곱한 결과는 대역폭이 아니라 byte 단위의 양이다.</p>
+<p>대역폭에는 <b>master가 AXI 포트에서 필요한 평균 대역폭</b>을 넣는다.
+외부 인터페이스의 선로 속도와 AXI 대역폭은 다를 수 있다. 1G Ethernet의 선로 속도는 125 MB/s이다.
+AXI에서는 preamble과 IFG가 빠지는 대신 bus 폭 단위로 올림한 byte와 descriptor, 완료 정보가 더해진다(7절).</p>
+<p>AXI는 read와 write 채널이 따로이므로 outstanding은 방향별 대역폭으로 계산한다.
+DDR은 두 방향이 함께 쓰므로 DDR 대역폭은 read와 write의 합으로 확인한다.</p>
+<p>bus width * 주파수는 포트가 낼 수 있는 상한이다. 필요한 대역폭이 이 상한보다 작은지 확인할 때 쓴다.</p>
+<figure><svg viewBox="0 0 900 200" role="img" aria-label="대역폭은 관의 굵기, 지연은 관의 길이, 둘의 곱은 관 안에 들어 있는 양이다">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text class="lab" x="76" y="92" text-anchor="middle">Master</text><text class="tick" x="76" y="110" text-anchor="middle">request</text>
+<line class="ink" x1="112" y1="90" x2="158" y2="90" marker-end="url(#ah)"/>
+<rect class="wait" x="170" y="55" width="560" height="70" rx="4"/>
+<rect class="data" x="178.0" y="63" width="128.5" height="54" rx="4"/><text class="ond" x="242.0" y="95" text-anchor="middle">burst 3</text>
+<rect class="data" x="316.5" y="63" width="128.5" height="54" rx="4"/><text class="ond" x="380.5" y="95" text-anchor="middle">burst 2</text>
+<rect class="data" x="455.0" y="63" width="128.5" height="54" rx="4"/><text class="ond" x="519.0" y="95" text-anchor="middle">burst 1</text>
+<rect class="data" x="593.5" y="63" width="128.5" height="54" rx="4"/><text class="ond" x="657.5" y="95" text-anchor="middle">burst 0</text>
+<line class="ink" x1="742" y1="90" x2="788" y2="90" marker-end="url(#ah)"/>
+<text class="lab" x="830" y="92" text-anchor="middle">Done</text><text class="tick" x="830" y="110" text-anchor="middle">RLAST / B</text>
+<line class="ink" x1="170" y1="38" x2="730" y2="38" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<text class="lab" x="450" y="27" text-anchor="middle">latency L  (length of the pipe)</text>
+<text class="cap" x="450" y="156" text-anchor="middle">bytes inside the pipe = X * L</text>
+<text class="tick" x="450" y="178" text-anchor="middle">X = bandwidth (width of the pipe)</text>
+</svg>
+<figcaption>그림 1. 대역폭은 관의 굵기, 지연은 관의 길이에 해당한다. BDP는 관을 가득 채우는 양이다. 관이 길수록 더 많이 넣어 두어야 출구에서 끊기지 않는다.</figcaption></figure>
+
+<h2>2. read: 기다리는 동안 AR을 더 낸다</h2>
+<p>목표가 1 GB/s(1 ns에 1 byte)이고 지연이 500 ns이면 BDP는 500 byte이다.
+256 byte burst로는 2개가 필요하다.
+아래 두 그림에서 burst 하나의 지연은 500 ns로 같고 동시에 떠 있는 개수만 다르다.</p>
+<h3>outstanding 1개: 목표의 절반</h3>
+<figure><svg viewBox="0 0 900 120" role="img" aria-label="read outstanding 1개. 500 ns마다 256 byte를 받는다">
+<line class="grid" x1="86.0" y1="22" x2="86.0" y2="76"/><text class="tick" x="86.0" y="92" text-anchor="middle">0 ns</text>
+<line class="grid" x1="336.0" y1="22" x2="336.0" y2="76"/><text class="tick" x="336.0" y="92" text-anchor="middle">500 ns</text>
+<line class="grid" x1="586.0" y1="22" x2="586.0" y2="76"/><text class="tick" x="586.0" y="92" text-anchor="middle">1000 ns</text>
+<line class="grid" x1="836.0" y1="22" x2="836.0" y2="76"/><text class="tick" x="836.0" y="92" text-anchor="middle">1500 ns</text>
+<text class="lab" x="74" y="51" text-anchor="end">slot 0</text>
+<rect class="wait" x="87.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="315.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="96.0" y="51">AR0</text>
+<text class="in" x="308.0" y="51" text-anchor="end">R0</text>
+<rect class="wait" x="337.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="565.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="346.0" y="51">AR1</text>
+<text class="in" x="558.0" y="51" text-anchor="end">R1</text>
+<rect class="wait" x="587.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="815.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="596.0" y="51">AR2</text>
+<text class="in" x="808.0" y="51" text-anchor="end">R2</text>
+<text class="cap" x="86" y="112">256 byte / 500 ns = 0.51 GB/s</text>
+</svg></figure>
+<h3>outstanding 2개: 목표 달성</h3>
+<figure><svg viewBox="0 0 900 166" role="img" aria-label="read outstanding 2개. 500 ns마다 512 byte를 받는다">
+<line class="grid" x1="86.0" y1="22" x2="86.0" y2="122"/><text class="tick" x="86.0" y="138" text-anchor="middle">0 ns</text>
+<line class="grid" x1="336.0" y1="22" x2="336.0" y2="122"/><text class="tick" x="336.0" y="138" text-anchor="middle">500 ns</text>
+<line class="grid" x1="586.0" y1="22" x2="586.0" y2="122"/><text class="tick" x="586.0" y="138" text-anchor="middle">1000 ns</text>
+<line class="grid" x1="836.0" y1="22" x2="836.0" y2="122"/><text class="tick" x="836.0" y="138" text-anchor="middle">1500 ns</text>
+<text class="lab" x="74" y="51" text-anchor="end">slot 0</text>
+<text class="lab" x="74" y="97" text-anchor="end">slot 1</text>
+<rect class="wait" x="87.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="315.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="96.0" y="51">AR0</text>
+<text class="in" x="308.0" y="51" text-anchor="end">R0</text>
+<rect class="wait" x="212.0" y="80" width="248.0" height="26" rx="4"/>
+<rect class="data" x="440.0" y="80" width="20" height="26" rx="4"/>
+<text class="in" x="221.0" y="97">AR1</text>
+<text class="in" x="433.0" y="97" text-anchor="end">R1</text>
+<rect class="wait" x="337.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="565.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="346.0" y="51">AR2</text>
+<text class="in" x="558.0" y="51" text-anchor="end">R2</text>
+<rect class="wait" x="462.0" y="80" width="248.0" height="26" rx="4"/>
+<rect class="data" x="690.0" y="80" width="20" height="26" rx="4"/>
+<text class="in" x="471.0" y="97">AR3</text>
+<text class="in" x="683.0" y="97" text-anchor="end">R3</text>
+<rect class="wait" x="587.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="815.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="596.0" y="51">AR4</text>
+<text class="in" x="808.0" y="51" text-anchor="end">R4</text>
+<text class="cap" x="86" y="158">512 byte / 500 ns = 1.02 GB/s</text>
+</svg>
+<figcaption>그림 2. <span class="key" style="background:var(--wait)"></span>응답 대기 <span class="key" style="background:var(--s1)"></span>데이터 전송(256 byte, 40 ns)<br>
+slot은 outstanding 자리 하나를 뜻한다. 자리가 비어야 다음 AR을 낼 수 있다.</figcaption></figure>
+
+<h2>3. write: B를 받아야 자리가 빈다</h2>
+<p>write에도 같은 수식을 쓴다. 다만 데이터를 먼저 보내고 응답(B)을 나중에 받는다.
+W 전송은 40 ns에 끝나지만 미수신 B 개수가 제한값에 도달하면 master는 다음 AW를 내지 못한다.
+미수신 B 개수를 제한하지 않으면 B 지연은 master의 발행 속도를 막지 않는다.</p>
+<h3>미수신 B 제한값 1</h3>
+<figure><svg viewBox="0 0 900 120" role="img" aria-label="write 미수신 B 제한값 1. 500 ns마다 256 byte를 보낸다">
+<line class="grid" x1="86.0" y1="22" x2="86.0" y2="76"/><text class="tick" x="86.0" y="92" text-anchor="middle">0 ns</text>
+<line class="grid" x1="336.0" y1="22" x2="336.0" y2="76"/><text class="tick" x="336.0" y="92" text-anchor="middle">500 ns</text>
+<line class="grid" x1="586.0" y1="22" x2="586.0" y2="76"/><text class="tick" x="586.0" y="92" text-anchor="middle">1000 ns</text>
+<line class="grid" x1="836.0" y1="22" x2="836.0" y2="76"/><text class="tick" x="836.0" y="92" text-anchor="middle">1500 ns</text>
+<text class="lab" x="74" y="51" text-anchor="end">slot 0</text>
+<rect class="wait" x="87.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="87.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="114.0" y="51">AW0 + W0</text>
+<text class="in" x="328.0" y="51" text-anchor="end">B0</text>
+<rect class="wait" x="337.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="337.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="364.0" y="51">AW1 + W1</text>
+<text class="in" x="578.0" y="51" text-anchor="end">B1</text>
+<rect class="wait" x="587.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="587.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="614.0" y="51">AW2 + W2</text>
+<text class="in" x="828.0" y="51" text-anchor="end">B2</text>
+<text class="cap" x="86" y="112">256 byte / 500 ns = 0.51 GB/s</text>
+</svg></figure>
+<h3>미수신 B 제한값 2</h3>
+<figure><svg viewBox="0 0 900 166" role="img" aria-label="write 미수신 B 제한값 2. 500 ns마다 512 byte를 보낸다">
+<line class="grid" x1="86.0" y1="22" x2="86.0" y2="122"/><text class="tick" x="86.0" y="138" text-anchor="middle">0 ns</text>
+<line class="grid" x1="336.0" y1="22" x2="336.0" y2="122"/><text class="tick" x="336.0" y="138" text-anchor="middle">500 ns</text>
+<line class="grid" x1="586.0" y1="22" x2="586.0" y2="122"/><text class="tick" x="586.0" y="138" text-anchor="middle">1000 ns</text>
+<line class="grid" x1="836.0" y1="22" x2="836.0" y2="122"/><text class="tick" x="836.0" y="138" text-anchor="middle">1500 ns</text>
+<text class="lab" x="74" y="51" text-anchor="end">slot 0</text>
+<text class="lab" x="74" y="97" text-anchor="end">slot 1</text>
+<rect class="wait" x="87.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="87.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="114.0" y="51">AW0 + W0</text>
+<text class="in" x="328.0" y="51" text-anchor="end">B0</text>
+<rect class="wait" x="212.0" y="80" width="248.0" height="26" rx="4"/>
+<rect class="data" x="212.0" y="80" width="20" height="26" rx="4"/>
+<text class="in" x="239.0" y="97">AW1 + W1</text>
+<text class="in" x="453.0" y="97" text-anchor="end">B1</text>
+<rect class="wait" x="337.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="337.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="364.0" y="51">AW2 + W2</text>
+<text class="in" x="578.0" y="51" text-anchor="end">B2</text>
+<rect class="wait" x="462.0" y="80" width="248.0" height="26" rx="4"/>
+<rect class="data" x="462.0" y="80" width="20" height="26" rx="4"/>
+<text class="in" x="489.0" y="97">AW3 + W3</text>
+<text class="in" x="703.0" y="97" text-anchor="end">B3</text>
+<rect class="wait" x="587.0" y="34" width="248.0" height="26" rx="4"/>
+<rect class="data" x="587.0" y="34" width="20" height="26" rx="4"/>
+<text class="in" x="614.0" y="51">AW4 + W4</text>
+<text class="in" x="828.0" y="51" text-anchor="end">B4</text>
+<text class="cap" x="86" y="158">512 byte / 500 ns = 1.02 GB/s</text>
+</svg>
+<figcaption>그림 3. <span class="key" style="background:var(--s1)"></span>데이터 전송(256 byte, 40 ns) <span class="key" style="background:var(--wait)"></span>B 대기</figcaption></figure>
+<div class="eq">제한값 * burst byte &ge; 대역폭 * (AW -&gt; B 지연)
+<small>B를 기다리는 동안 보낼 수 있는 양 &ge; 그동안 보내야 할 양</small></div>
+<div class="tw"><table>
+<tr><th></th><th>read</th><th>write</th></tr>
+<tr><td>자리를 차지하는 시점</td><td>AR 발행</td><td>AW 발행</td></tr>
+<tr><td>자리를 반납하는 시점</td><td>RLAST 수신</td><td>B 수신</td></tr>
+<tr><td>자리 수</td><td>미완료 AR 제한값</td><td>미수신 B 제한값</td></tr>
+</table></div>
+
+<h2>4. 수식이 성립하는 이유</h2>
+<p>Little's Law는 John Little이 1961년에 증명한 큐잉 이론의 정리이다(<code>L = lambda * W</code>).
+AXI에 맞춰 쓰면 다음과 같이 유도된다.</p>
+<ol>
+<li>동시에 떠 있을 수 있는 양을 N byte, 평균 지연을 L, 실제 대역폭을 X라고 한다.</li>
+<li>L보다 훨씬 긴 시간 T 동안 처리한 양은 X * T byte이다.</li>
+<li>각 byte는 평균 L 동안 자리를 차지하므로 자리 사용량의 합은 X * T * L이다.</li>
+<li>T 동안 쓸 수 있는 자리는 최대 N * T이다.</li>
+<li>따라서 X * T * L &le; N * T이고, 양변을 T로 나누면 X * L &le; N이다.</li>
+</ol>
+<div class="eq">X &le; N / L<small>대역폭의 이론 상한은 outstanding을 지연으로 나눈 값이다</small></div>
+<p>요청이 도착하는 간격이나 처리 순서를 가정하지 않으므로 DDR controller가 순서를 바꿔 처리해도 성립한다.</p>
+<p>burst 크기가 섞이면 요청 개수로 계산한다. 이때 N은 미완료 요청 개수, X는 시간당 요청 개수, L은 요청당 평균 지연이다.
+byte로 계산하려면 L에 burst byte로 가중한 평균 지연을 넣는다.</p>
+
+<h2>5. 계산해 보기</h2>
+<p>outstanding을 늘리면 대역폭의 이론 상한은 비례해서 커지다가 포트 최대 대역폭에서 멈춘다. 값을 바꾸면 필요한 개수를 다시 계산한다.
+실제 대역폭은 DDR 효율과 다른 master의 부하 때문에 이 상한보다 작을 수 있다.</p>
+<figure>
+<div class="in4">
+<label>목표 대역폭 (GB/s)<input id="bw" type="number" min="0.01" step="0.1" value="1"></label>
+<label>평균 지연 (ns)<input id="lat" type="number" min="1" step="50" value="500"></label>
+<label>burst 크기 (byte)<input id="bst" type="number" min="1" step="16" value="256"></label>
+<label>포트 최대 대역폭 (GB/s)<input id="mx" type="number" min="0.01" step="0.1" value="6.4"></label>
+</div>
+<div class="out" aria-live="polite"><div>BDP<b id="o1"></b></div><div>필요한 outstanding 개수<b id="o2"></b></div><div>그 개수의 이론 상한<b id="o3"></b></div></div>
+<p id="msg" style="font-size:14px;margin:4px 0"></p>
+<div id="ch"></div>
+<figcaption>그림 4. outstanding 개수별 대역폭의 이론 상한(GB/s) = min(개수 * burst / 지연, 포트 최대 대역폭).
+<span class="key" style="background:var(--s1)"></span>상한이 목표 이상 <span class="key" style="background:var(--off)"></span>상한이 목표 미달<br>
+포트 최대 대역폭의 기본값 6.4 GB/s는 128 bit, 400 MHz 기준이다.</figcaption>
+</figure>
+
+<h2>6. outstanding 개수와 버퍼 크기 정하기</h2>
+<p><b>outstanding 개수는 평균 지연에 여유를 더해 정하고, 버퍼 크기는 순간적으로 커지는 지연으로 정한다.</b></p>
+<h3>outstanding 개수</h3>
+<ol>
+<li>master가 필요한 평균 대역폭을 구한다.</li>
+<li>bus width * 주파수(포트 상한)보다 작은지 확인한다.</li>
+<li>버스와 DDR을 포함한 평균 지연을 master 포트에서 잰다. 다른 master도 동작하는 부하 상태에서 잰다. 유휴 상태의 지연으로 계산하면 개수가 부족해진다.</li>
+<li>대역폭 * 지연을 burst 크기로 나누어 올림한다.</li>
+<li>평균 지연의 변동을 고려해 여유를 더한다.</li>
+</ol>
+<div class="tw"><table>
+<tr><th>예 (여유를 더하기 전)</th><th>필요 대역폭</th><th>평균 지연</th><th>BDP</th><th>256 B burst 개수</th></tr>
+<tr><td>영상 처리 master</td><td>2 GB/s</td><td>1 us</td><td>2000 byte</td><td>8개</td></tr>
+<tr><td>1G Ethernet RX, 1514 B 프레임 쓰기</td><td>125 MB/s</td><td>1 us</td><td>125 byte</td><td>1개</td></tr>
+</table></div>
+<p>이 계산은 burst를 모두 채워 쓸 때 맞다. 60 B Ethernet 프레임이나 완료 정보처럼 burst를 다 채우지 못하는 요청이 있으면 byte 대신 AR/AW 개수로 계산한다(7절).</p>
+<h3>지연이 커질 때 버티는 수단</h3>
+<p>지연이 어떻게 커지느냐에 따라 outstanding 여유와 버퍼가 맡는 부분이 다르다.</p>
+<div class="tw"><table>
+<tr><th>상황</th><th>버티는 수단</th><th>필요한 양</th></tr>
+<tr><td>평균 지연이 한동안 커짐</td><td>outstanding 여유</td><td>필요한 개수의 2배면 평균 지연이 2배가 될 때까지 유지<br>(포트, DDR 등 다른 병목이 없을 때)</td></tr>
+<tr><td>순간적으로 응답이 멈춤</td><td>버퍼</td><td>멈추기 시작할 때 대역폭 * 멈춘 시간만큼 필요<br>(read는 남은 데이터, write는 빈 공간)</td></tr>
+<tr><td>멈춤이 풀린 뒤 밀린 양을 따라잡음</td><td>outstanding 여유</td><td>회복 속도의 상한 = min(N / L, 사용 가능한 대역폭) - X<br>0 이하이면 회복하지 못함. 음수이면 버퍼 여유가 계속 줄어듦</td></tr>
+</table></div>
+<p>응답이 멈추면 AR을 많이 내 놓았어도 그동안 데이터가 오지 않는다.
+예를 들어 2 GB/s read master에서 응답이 3 us 동안 멈추면, 멈추기 시작할 때 버퍼에 데이터가 6000 byte 남아 있어야 한다.
+outstanding을 늘려도 이 양은 줄지 않는다.</p>
+<p>read 버퍼의 전체 크기는 이 양보다 커야 한다. 받을 공간을 먼저 확보하고 AR을 내면(8절) 미완료 AR의 몫은 아직 데이터가 없는 자리이다.
+이 몫은 지연에 따라 변하므로 목적에 맞는 값을 쓴다.</p>
+<div class="tw"><table>
+<tr><th>목적</th><th>미완료 AR의 몫</th><th>read 버퍼 전체 크기</th><th>위 예 (평균 지연 1 us, 제한값 256 byte * 16개)</th></tr>
+<tr><td>초기 추정</td><td>평균값 X * L</td><td>X * (멈춘 시간 + L)</td><td>6000 + 2000 = 8000 byte</td></tr>
+<tr><td>끊김 없음 보장</td><td>최대값 = outstanding 제한값 * burst byte</td><td>X * 최대 멈춘 시간 + 제한값 * burst byte</td><td>6000 + 4096 = 10096 byte</td></tr>
+</table></div>
+<p>크기가 다른 burst를 섞어 쓰면 burst byte에는 가장 긴 burst의 beat 수 * bus 폭을 넣는다.</p>
+<p>초기 추정값은 평균 지연으로 구했으므로 보장 용량으로 쓰지 않는다. 지연이 평균보다 길어지면 미완료 AR의 몫이 커져 남은 데이터가 줄어든다.
+보장 용량은 두 가지를 가정한다. 응답이 멈추는 시간은 정한 최대값을 넘지 않는다. 다음 멈춤은 버퍼가 평상시 수준으로 회복한 뒤에 시작한다.</p>
+<figure><svg viewBox="0 0 900 270" role="img" aria-label="응답이 멈추면 버퍼가 목표 속도로 줄고, 재개되면 사용 가능한 대역폭과 목표 속도의 차이만큼 다시 찬다">
+<rect class="wait" x="290" y="34" width="200" height="176"/>
+<text class="lab" x="390" y="24" text-anchor="middle">stall (no response)</text>
+<text class="lab" x="185" y="24" text-anchor="middle">normal</text><text class="lab" x="610" y="24" text-anchor="middle">catch up</text><text class="lab" x="800" y="24" text-anchor="middle">normal</text>
+<line class="grid" x1="80" y1="60" x2="870" y2="60"/><line class="ink" x1="80" y1="210" x2="870" y2="210"/><line class="ink" x1="80" y1="210" x2="80" y2="40"/>
+<text class="tick" x="72" y="64" text-anchor="end">steady</text><text class="tick" x="72" y="214" text-anchor="end">empty</text>
+<polyline points="80,60 290,60 490,185 730,60 870,60" style="fill:none;stroke:var(--s1);stroke-width:3;stroke-linejoin:round"/>
+<text class="in" x="405" y="110">drains at X</text><text class="in" x="630" y="135">refills at min(N / L, available) - X</text>
+<text class="tick" x="475" y="232" text-anchor="middle">time</text>
+<text class="cap" x="390" y="258" text-anchor="middle">data needed at stall start = X * stall time</text>
+</svg>
+<figcaption>그림 5. read master의 버퍼에 남은 데이터 양(개념도). 회복 속도가 0보다 큰 경우이다.
+응답이 멈춘 동안 버퍼의 데이터를 목표 속도 X로 소비한다. 응답이 재개되면 최대 min(N / L, 사용 가능한 대역폭) - X의 속도로 다시 찬다.
+사용 가능한 대역폭은 포트 상한과 DDR에서 이 master가 쓸 수 있는 몫 중 작은 값이다. write master는 반대로 멈춘 동안 버퍼의 빈 공간이 줄어든다.</figcaption></figure>
+
+<h2>7. 적용 예: EN693 ETH RX</h2>
+<p>1 Gbps로 프레임을 쉬지 않고 받을 때 RX가 허용하는 AW -&gt; B 평균 지연을 MOR별로 계산한다. MOR은 미수신 B 제한값이다.
+burst 크기가 섞이므로 byte 대신 AW 개수로 계산한다.</p>
+<div class="eq">허용 평균 지연 = MOR / (프레임당 AW 수) * 프레임 주기</div>
+<ul>
+<li>프레임 주기는 프레임에 preamble 8, FCS 4, IFG 12 byte를 더한 시간이다. 60 B 프레임은 84 byte, 672 ns이고 1514 B 프레임은 1538 byte, 12,304 ns이다.</li>
+<li>RX는 데이터를 128 B 블록마다 AW 하나로 쓰고, 프레임마다 완료 정보를 AW 하나로 더 쓴다. 60 B 프레임은 AW 2개, 1514 B 프레임은 13개를 쓴다.</li>
+<li>이 AW 수는 블록이 1 KB 경계에 걸리지 않을 때의 값이다. 수신 버퍼의 시작 주소를 128 B 단위로 정렬하면 걸리지 않는다.</li>
+</ul>
+<div class="tw"><table class="num">
+<tr><th>AXI_AWMOR</th><th>MOR</th><th>60 B 프레임 허용 지연 (us)</th><th>1514 B 프레임 허용 지연 (us)</th></tr>
+<tr><td>0</td><td>2</td><td>0.67</td><td>1.89</td></tr>
+<tr><td>1</td><td>3</td><td>1.01</td><td>2.84</td></tr>
+<tr><td>2</td><td>4</td><td>1.34</td><td>3.79</td></tr>
+<tr><td>3</td><td>5</td><td>1.68</td><td>4.73</td></tr>
+</table></div>
+<p>표의 값은 이론 상한이며 DDR 지연의 예상치나 측정값이 아니다.
+B를 받은 뒤 다음 AW를 내기까지 RTL 내부 지연이 있으므로 실제 한계는 표의 값보다 작다.
+실제 AW -&gt; B 지연은 DDR 종류, controller, 다른 master의 부하에 따라 다르다. 대상 SoC에서 평균 지연을 재고, 표의 값이 그보다 크도록 여유를 두어 MOR을 정한다.</p>
+<p>60 B 프레임이 1514 B 프레임보다 조건이 까다롭다. 프레임당 AW 수가 줄어드는 것보다 주기가 더 많이 짧아지기 때문이다.</p>
+<p>블록이 1 KB 경계에 걸리면 허용 지연이 표보다 짧아진다. 걸린 블록은 AW 2개로 나뉜다.
+예를 들어 60 B 프레임의 버퍼가 0x3D0에서 시작하면 프레임당 AW가 3개가 된다.
+RX는 나뉜 블록의 쓰기를 빈 자리 2개가 함께 생길 때 시작하므로, 수식에 AW 3개를 넣어 구한 값보다도 짧아질 수 있다.</p>
+<h3>선로 속도와 AXI 대역폭의 차이</h3>
+<p>같은 1 Gbps라도 AXI 대역폭은 프레임 길이에 따라 다르다.
+RX는 FCS를 포함한 프레임을 16 B 단위로 올림해 쓰고, 프레임마다 완료 정보 16 B를 쓰고 descriptor 16 B를 읽는다.</p>
+<div class="tw"><table class="num">
+<tr><th>프레임</th><th>write (MB/s)</th><th>read (MB/s)</th><th>합계 (MB/s)</th></tr>
+<tr><td>60 B</td><td>119</td><td>24</td><td>143</td></tr>
+<tr><td>61 B</td><td>141</td><td>24</td><td>165</td></tr>
+<tr><td>1514 B</td><td>125</td><td>1</td><td>126</td></tr>
+</table></div>
+<p>61 B 프레임은 FCS를 포함해 65 B이므로 80 B를 쓴다. 60 B 프레임보다 16 B를 더 쓰지만 주기는 8 ns만 길어져 대역폭이 더 크다.</p>
+
+<h2>8. 설계에 쓸 때 주의할 점</h2>
+<ul>
+<li><b>필요조건이다.</b> 수식을 만족해도 포트 최대 대역폭, DDR 효율, burst 사이의 공백이 먼저 한계가 될 수 있다.</li>
+<li><b>필요 이상으로 늘리지 않는다.</b> DDR이 포화되면 outstanding을 늘려도 대역폭은 그대로이고 지연만 커진다. 같은 DDR을 쓰는 다른 master의 지연도 커진다.</li>
+<li><b>read는 받을 공간을 먼저 확보하고 AR을 낸다.</b> 공간 없이 AR을 내면 R 채널이 막혀 다른 master의 응답까지 늦어질 수 있다.</li>
+<li><b>write는 burst 데이터가 준비된 뒤 AW를 낸다.</b> AXI4에는 WID가 없어 W는 AW ID와 관계없이 AW 순서를 따른다.
+여러 master가 한 slave 포트를 함께 쓰면 그 포트의 W도 AW 순서로 나간다. 앞선 AW의 데이터가 늦으면 뒤 순서인 다른 master의 W까지 막힐 수 있다.</li>
+</ul>
+
+<h2>9. 같은 수식을 쓰는 곳</h2>
+<div class="tw"><table>
+<tr><th>분야</th><th>outstanding에 해당하는 것</th><th>지연에 해당하는 것</th></tr>
+<tr><td>AXI / DDR</td><td>미완료 AR, 미수신 B</td><td>AR -&gt; RLAST, AW -&gt; B</td></tr>
+<tr><td>TCP</td><td>window 크기</td><td>왕복 시간(RTT)</td></tr>
+<tr><td>CPU cache</td><td>동시에 처리하는 cache miss 수</td><td>메모리 접근 지연</td></tr>
+<tr><td>GPU</td><td>동시에 실행하는 연산 수</td><td>연산 또는 메모리 지연</td></tr>
+<tr><td>valid/ready 파이프라인</td><td>credit 수, FIFO 깊이</td><td>credit이 돌아오는 왕복 지연</td></tr>
+</table></div>
+
+<h2>10. 참고자료</h2>
+<h3>개념</h3>
+<ul class="ref">
+<li><a href="https://book.systemsapproach.org/foundation/performance.html">Computer Networks: A Systems Approach, 1.5 Performance</a> (Peterson, Davie)<br>무료 공개 교과서. 1.5.2절이 BDP를 관 그림으로 설명한다. 처음 읽는 사람에게 맞다.</li>
+<li><a href="https://en.wikipedia.org/wiki/Little%27s_law">Wikipedia: Little's law</a>, <a href="https://en.wikipedia.org/wiki/Bandwidth-delay_product">Wikipedia: Bandwidth-delay product</a><br>용어와 정의를 확인할 때 쓴다.</li>
+</ul>
+<h3>AXI와 컴퓨터 성능</h3>
+<ul class="ref">
+<li><a href="https://docs.amd.com/r/en-US/pg313-network-on-chip/Throughput-Latency-and-Outstanding-Transactions">AMD PG313: Throughput, Latency, and Outstanding Transactions</a><br>slave 지연이 커서 master가 outstanding 제한에 걸리면 대역폭이 떨어지는 현상을 AXI 기준으로 설명한다.</li>
+<li><a href="https://modal.com/gpu-glossary/perf/littles-law">GPU Glossary: Little's Law</a> (Modal)<br>지연을 가리는 데 필요한 동시 실행 수를 GPU 예로 설명한다.</li>
+</ul>
+<h3>증명과 배경</h3>
+<ul class="ref">
+<li><a href="https://www.davidhbailey.com/dhbpapers/little.pdf">Little's Law and High Performance Computing</a> (David H. Bailey, 1997, PDF)<br>수학적 증명과 고성능 컴퓨팅에서 쓰는 형태를 함께 다루는 기술 노트.</li>
+<li><a href="https://doi.org/10.1287/opre.1110.0940">Little's Law as Viewed on Its 50th Anniversary</a> (John D. C. Little, Operations Research 59(3), 2011) - <a href="https://people.cs.umass.edu/~emery/classes/cmpsci691st/readings/OS/Littles-Law-50-Years-Later.pdf">PDF</a><br>증명한 본인이 이론의 발전과 컴퓨터 구조 분야의 응용을 정리했다.</li>
+<li><a href="https://doi.org/10.1287/opre.9.3.383">A Proof for the Queuing Formula: L = lambda * W</a> (John D. C. Little, Operations Research 9(3), 1961)<br>최초 증명. 전문은 구독이 필요할 수 있다.</li>
+</ul>
+</main>
+<div id="tip" role="status"></div>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)}, NS='http://www.w3.org/2000/svg', tip=$('tip');
+  function el(p,n,a,t){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;p.appendChild(e);return e}
+  function f(v){return v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2)}
+  function draw(){
+    var bw=+$('bw').value, L=+$('lat').value, b=+$('bst').value, mx=+$('mx').value;
+    var ok=[bw,L,b,mx].every(function(v){return isFinite(v)&&v>0});
+    $('ch').textContent=''; tip.style.display='none';
+    if(!ok){$('o1').textContent=$('o2').textContent=$('o3').textContent='-';$('msg').textContent='0보다 큰 값을 넣는다.';return}
+    var bdp=bw*L, need=Math.max(1,Math.ceil(bdp/b-1e-9)), can=bw<=mx*(1+1e-9);   // GB/s * ns = byte
+    var cap=function(n){return Math.min(n*b/L,mx)};
+    $('o1').textContent=Math.round(bdp).toLocaleString('en-US')+' byte';
+    $('o2').textContent=can?need.toLocaleString('en-US')+'개':'없음';
+    $('o3').textContent=can?f(cap(need))+' GB/s':'-';
+    $('msg').textContent=can?'':'목표가 포트 최대 대역폭보다 크다. outstanding을 늘려도 달성할 수 없다.';
+    var step=can?Math.max(1,Math.ceil(need/10)):1, n=[],i;                       // 막대 16 개
+    for(i=1;i<=16;i++)n.push(i*step);
+    if(can&&n.indexOf(need)<0){n.push(need);n.sort(function(x,y){return x-y});n.pop()}
+    var W=860,H=290,l=50,r=84,t=26,bt=44,ph=H-t-bt,raw=Math.max(bw,cap(n[n.length-1]))*1.08/4,p10=Math.pow(10,Math.floor(Math.log10(raw))),
+        top=4*p10*[1,1.5,2,2.5,3,4,5,7.5,10].filter(function(m){return m*p10>=raw*(1-1e-9)})[0],sw=(W-l-r)/n.length;
+    var s=el($('ch'),'svg',{viewBox:'0 0 '+W+' '+H,role:'group','aria-label':'outstanding 개수별 대역폭의 이론 상한'});
+    var y=function(v){return t+ph*(1-v/top)};
+    for(i=0;i<=4;i++){var v=top*i/4;el(s,'line',{x1:l,x2:W-r,y1:y(v),y2:y(v),'class':'grid'});el(s,'text',{x:l-8,y:y(v)+4,'text-anchor':'end','class':'tick'},f(v))}
+    var labs=[];
+    n.forEach(function(k,j){
+      var c=cap(k),x=l+j*sw,bwid=Math.min(40,sw*0.62),hit=c>=bw*(1-1e-9);
+      var g=el(s,'g',{'class':'bar',tabindex:0,role:'img','aria-label':k+'개: '+f(c)+' GB/s'});
+      el(g,'rect',{x:x,y:t,width:sw,height:ph,fill:'transparent'});
+      el(g,'rect',{x:x+(sw-bwid)/2,y:y(c),width:bwid,height:Math.max(1,y(0)-y(c)),rx:3,style:'fill:var('+(hit?'--s1':'--off')+')'});
+      labs.push([x+sw/2,y(c)-6,f(c)]);
+      el(s,'text',{x:x+sw/2,y:t+ph+17,'text-anchor':'middle','class':can&&k===need?'lab':'tick'},k);
+      function show(px,py){tip.textContent=k+'개: '+f(c)+' GB/s'+(c>=mx?' (포트 최대)':'')+(hit?', 상한이 목표 이상':', 상한이 목표 미달');tip.style.display='block';
+        tip.style.left=Math.min(px+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(py-38)+'px'}
+      g.addEventListener('pointermove',function(e){show(e.clientX,e.clientY)});
+      g.addEventListener('focus',function(){var q=g.getBoundingClientRect();show(q.left,q.top+30)});
+      ['pointerleave','blur'].forEach(function(e){g.addEventListener(e,function(){tip.style.display='none'})});
+    });
+    el(s,'line',{x1:l,x2:W-r,y1:y(bw),y2:y(bw),'class':'ink','stroke-dasharray':'6 4',style:'color:var(--ink);pointer-events:none'});
+    labs.forEach(function(q){el(s,'text',{x:q[0],y:q[1],'text-anchor':'middle','class':'tick val'},q[2])});
+    el(s,'text',{x:W-r+6,y:y(bw)-2,'class':'lab'},'target');el(s,'text',{x:W-r+6,y:y(bw)+13,'class':'tick'},f(bw)+' GB/s');
+    el(s,'text',{x:(l+W-r)/2,y:H-6,'text-anchor':'middle','class':'tick'},'number of outstanding bursts');
+  }
+  ['bw','lat','bst','mx'].forEach(function(i){$(i).addEventListener('input',draw)});
+  draw();
+})();
+</script>
+</body></html>
