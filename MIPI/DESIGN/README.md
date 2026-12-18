@@ -10,7 +10,7 @@ The development process followed these stages:
 
 1. **SPEC Study** – Understanding the MIPI D-PHY and CSI-2 specifications.
 2. **Python Golden Model** – Developing a reference model to define and validate expected behavior.
-3. **RTL Design** – Implementing the Lane Management Layer and Pixel Stream logic.
+3. **RTL Design** – Implementing the Lane Management Layer, Pixel Stream logic, and a Debug Monitor.
 4. **Functional Verification** – Comparing RTL behavior against the golden model and validating image data through an ISP testbench.
 5. **FPGA Validation** – System-level validation on an FPGA platform.
 
@@ -42,6 +42,7 @@ Specification study materials are available in the `../DOCUMENT` directory.
 |                          |
 |  - Lane Management       |
 |  - Pixel Stream          |
+|  - Debug Monitor         |
 +------------+-------------+
              |
              v
@@ -75,6 +76,7 @@ My RTL design responsibilities covered:
 
 - Lane Management Layer
 - Protocol Layer – Pixel Stream
+- Debug Monitor (per-frame link / packet error observation)
 
 ### 2.1 Architecture Overview
 
@@ -230,11 +232,45 @@ This approach was adopted to reduce the area and power overhead associated with 
 
 ---
 
-## 5. Functional Verification
+## 5. Debug Monitor
+
+### 5.1 Overview
+
+The Debug Monitor (`csi2_rx_monitor`) observes link quality and packet-level errors per virtual channel and reports them frame by frame through APB registers, without affecting the data path.
+
+```text
+Lane Management (BCLK) -- lane error counter --CDC--+
+CSI-2 Packet Decoder / Controller (PCLK) -----------+--> per-VC counters / packet capture
+                                                              | frame end (FE)
+                                                              v
+                                                    per-VC snapshot --> APB registers
+```
+
+### 5.2 Registers (per VC, updated at every frame end)
+
+| Register | Content |
+|---|---|
+| ERR_CNT | {truncation events, bit / lane error events (ECC, CRC, lane sync)} |
+| WC_F2F | Received bytes per frame (BER upper bound ≈ ERR_CNT[15:0] / (WC_F2F × 8)) |
+| LINE_CNT / PKT_INFO | Received image lines and packets per frame, captured packet index |
+| ERR_IDX / ERR_TYPE | First / last error packet index, first error type |
+| SP / LP_H / LP_F / LP_WC | Latest short packet; header, CRC (calculated vs. received) and payload size of the captured packet (ECC-corrected and raw) |
+| PKT_IDX_CHECK (RW) | Packet index to capture (`0xFFFE`: auto-capture the first error packet) |
+
+### 5.3 Key Design Decisions
+
+- **Frame boundary:** Packet-domain frame end (FE) instead of the ISP VLOCK, so errors on the first line and the last frame are attributed to the correct frame.
+- **Lane error CDC:** A free-running BCLK counter is transferred as a value and differenced per frame, so no error pulse is lost across clock domains.
+- **Low-cost readout:** Snapshot registers change once per frame and are read without a wide CDC bus.
+- **Verification:** RX TOP error-injection scenarios (ECC 1/2-bit, CRC, truncation, missing SoT sync) confirmed counts, error indices, and auto-captured packets per frame.
+
+---
+
+## 6. Functional Verification
 
 Functional verification was performed at multiple levels to validate both individual block behavior and the integrated RX data path.
 
-### 5.1 Lane Management Verification
+### 6.1 Lane Management Verification
 
 The Lane Management RTL was verified by comparing its output against the Python Golden Model.
 
@@ -264,7 +300,7 @@ The Lane Management RTL was verified by comparing its output against the Python 
 
 The purpose was to confirm that the RTL implementation produced the expected output defined by the reference model.
 
-### 5.2 Pixel Stream Verification
+### 6.2 Pixel Stream Verification
 
 The Pixel Stream block was verified using an image-based testbench connected to an ISP pipeline model.
 
@@ -300,7 +336,7 @@ The Pixel Stream block was verified using an image-based testbench connected to 
 
 The verification checked whether the output synchronization signals and pixel data could be correctly processed by the downstream ISP pipeline.
 
-### 5.3 RX TOP Integration Verification
+### 6.3 RX TOP Integration Verification
 
 The integrated RX TOP was also verified through an image-based testbench.
 
@@ -336,7 +372,7 @@ The integrated RX TOP was also verified through an image-based testbench.
 
 This verification evaluated the integrated data path from the RX TOP input to the ISP pipeline output.
 
-### 5.4 Error Injection and Recovery Verification
+### 6.4 Error Injection and Recovery Verification
 
 An important verification objective was to evaluate the RX subsystem's recovery behavior after error injection.
 
@@ -355,7 +391,7 @@ This approach was used to evaluate not only normal operation but also the robust
 
 ---
 
-## 6. FPGA Validation
+## 7. FPGA Validation
 
 FPGA validation was conducted as a system-level validation stage using an FPGA platform with the actual BSP environment.
 
@@ -393,7 +429,7 @@ The validation process involved downloading the FPGA bitstream and checking whet
 
 ---
 
-## 7. Technical Contributions
+## 8. Technical Contributions
 
 | Area | Contributions |
 |---|---|
@@ -403,13 +439,14 @@ The validation process involved downloading the FPGA bitstream and checking whet
 | Architecture Design | 8-byte-wide data path selection for pixel throughput |
 | Pixel Stream | Byte-to-pixel unpacking and line buffer implementation |
 | Memory Optimization | Dual-Port SRAM to Single-Port SRAM Ping-Pong architecture |
+| Debug Monitor | Per-frame BER counters, error packet index, and auto packet capture via APB |
 | Functional Verification | RTL-to-Golden Model comparison |
 | Image Verification | Pixel Stream and RX TOP image-based verification |
 | Robustness Verification | Error injection and subsequent burst recovery testing |
 
 ---
 
-## 8. Skills & Technologies
+## 9. Skills & Technologies
 
 **RTL Design**
 - Verilog / SystemVerilog
@@ -419,6 +456,7 @@ The validation process involved downloading the FPGA bitstream and checking whet
 - Data Width Conversion
 - Pixel Stream Processing
 - SRAM-Based Buffer Architecture
+- Debug / Observability Logic (CDC, APB Registers)
 
 **Verification**
 - Python Golden Model
@@ -445,6 +483,8 @@ The main design responsibilities covered the Lane Management Layer and the Pixel
 The Lane Management Layer implemented byte-clock-level deskew, descrambling, and lane merging. An 8-byte-wide data path was selected to provide sufficient internal throughput for the Pixel Stream's 1-pixel-per-clock output requirement while addressing clock frequency constraints.
 
 The Pixel Stream block converted byte-oriented payload data into pixel-oriented data, buffered it through a Single-Port SRAM Ping-Pong architecture, and generated the output format required by the ISP.
+
+A Debug Monitor was added to report per-frame link quality and packet errors through APB registers for silicon / FPGA debugging.
 
 The verification process included Python Golden Model comparison, image-based functional verification, RX TOP integration testing, and error injection to evaluate recovery behavior.
 
